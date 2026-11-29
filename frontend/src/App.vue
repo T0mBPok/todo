@@ -13,7 +13,7 @@ onUnmounted(() => window.removeEventListener('impulse:error', showGlobalError))
 const mode = ref('calendar')
 const user = ref(null)
 const ready = ref(false)
-const registration = ref(false)
+const registration = ref(new URLSearchParams(window.location.search).get('register') === '1')
 const recovery = ref(false)
 const passwordAgain = ref('')
 const recoveryNotice = ref('')
@@ -309,6 +309,7 @@ async function googleAction(action, payload) {
     <form v-else class="account-card" @submit.prevent="authenticate">
       <div class="impulse-brand"><span class="impulse-mark" aria-hidden="true">↯</span><span>Импульс</span></div>
       <h1>{{ registration ? 'Создать аккаунт' : 'Войти в Импульс' }}</h1>
+      <p><a href="/about/">Что умеет Импульс ↗</a></p>
       <label>Почта<input v-model.trim="email" type="email" maxlength="254" autocomplete="username" required></label>
       <label>Пароль<PasswordInput v-model="password" :minlength="registration ? 15 : 1"
         maxlength="128" :autocomplete="registration ? 'new-password' : 'current-password'" :key="registration" required /></label>

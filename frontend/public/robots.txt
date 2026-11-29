@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /about/
+Sitemap: https://impulse-todo.duckdns.org/sitemap.xml
