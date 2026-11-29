@@ -5,6 +5,7 @@ import TodoApp from './entities/todos/TodoApp.vue'
 import CalendarApp from './CalendarApp.vue'
 import {request} from './shared/api.js'
 import PasswordInput from './shared/PasswordInput.vue'
+import FullscreenControl from './shared/FullscreenControl.vue'
 
 const globalError = ref('')
 function showGlobalError(event) { globalError.value = event.detail }
@@ -335,6 +336,7 @@ async function googleAction(action, payload) {
         <button class="account-avatar" :aria-expanded="accountOpen" aria-label="Аккаунт и подключения" @click="accountOpen=!accountOpen">{{ user.email[0].toUpperCase() }}</button>
         <div v-if="accountOpen" class="account-popover" @keydown.esc="accountOpen=false">
           <span>{{ user.email }}</span>
+          <FullscreenControl />
           <button ref="googleTrigger" @click="accountOpen=false;openGoogle()">Подключение Google</button>
           <button @click="accountOpen=false;logout()">Выйти из аккаунта</button>
         </div>
