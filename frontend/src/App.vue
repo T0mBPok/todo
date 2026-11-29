@@ -36,8 +36,13 @@ const syncBusy = ref(false)
 const message = ref('')
 const revision = ref(0)
 function offlineDataChanged() { revision.value++ }
+function accountVerified(event) {
+  if (user.value?.email !== event.detail?.email) user.value = event.detail
+}
 onMounted(() => window.addEventListener('impulse:data-changed',offlineDataChanged))
 onUnmounted(() => window.removeEventListener('impulse:data-changed',offlineDataChanged))
+onMounted(() => window.addEventListener('impulse:account-verified',accountVerified))
+onUnmounted(() => window.removeEventListener('impulse:account-verified',accountVerified))
 
 async function loadUser() {
   error.value = ''
@@ -350,7 +355,7 @@ async function googleAction(action, payload) {
       </div>
     </header>
     <p v-if="error" role="alert">{{ error }}</p>
-    <div class="mode-content" :inert="googleOpen"><TodoApp v-if="mode==='todos'" :refresh-token="revision"/><CalendarApp v-else :refresh-token="revision"/></div>
+    <div :key="user.email" class="mode-content" :inert="googleOpen"><TodoApp v-if="mode==='todos'" :refresh-token="revision"/><CalendarApp v-else :refresh-token="revision"/></div>
     <div v-if="googleOpen" class="account-overlay" @click.self="closeGoogle">
       <section ref="googleDialog" class="account-card" role="dialog" aria-modal="true"
         aria-labelledby="google-dialog-title" tabindex="-1" @keydown.esc="closeGoogle">

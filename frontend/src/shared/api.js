@@ -6,20 +6,23 @@ export { errorMessage } from './errors.js'
 export const offlineCalendar = createOfflineCalendar({store:offlineStore,notify:changed => {
   window.dispatchEvent(new Event('impulse:offline-changed'))
   if (changed) window.dispatchEvent(new Event('impulse:data-changed'))
-}})
+},notifyAccount:user => window.dispatchEvent(new CustomEvent('impulse:account-verified',{detail:user}))})
 
 export async function networkRequest(path, method = 'GET', body) {
   let response
+  const controller = method === 'GET' ? new AbortController() : null
+  const timeout = controller ? setTimeout(() => controller.abort(),8000) : null
   try {
     response = await fetch('/api' + path, {
       method, headers: { 'Content-Type': 'application/json' },
+      signal:controller?.signal,
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   } catch (_) {
     const error = new AppError('Не удалось связаться с сервисом. Проверьте интернет и попробуйте ещё раз.')
     error.network = true
     throw error
-  }
+  } finally { if (timeout !== null) clearTimeout(timeout) }
   return readApiResponse(response)
 }
 export function request(path, method = 'GET', body) {

@@ -6,6 +6,7 @@ const path='/tasks?start=2026-11-01T00%3A00%3A00Z&end=2026-12-01T00%3A00%3A00Z'
 const event={id:'event-a',title:'Встреча',description:'',category:'important_not_urgent',is_fixed:false,
   start:'2026-11-20T10:00:00Z',end:'2026-11-20T11:00:00Z',recurrence:null,series_parent_id:null}
 const input=task=>Object.fromEntries(['title','description','category','is_fixed','start','end','recurrence'].map(k=>[k,task[k]]))
+const settle=()=>new Promise(resolve=>setImmediate(resolve))
 function setup() {
   const records=new Map(), calls=[]
   let online=true, account='alice@example.com', remote=structuredClone(event), failure=null
@@ -74,7 +75,7 @@ test('account switches never replay another account edits',async()=>{
   await s.request('/tasks/event-a','PUT',input({...event,title:'Личное'}))
   s.online();s.setAccount('bob@example.com');await s.engine.sync(s.send)
   assert.equal(s.calls.filter(c=>c.p.endsWith('/offline-edit')).length,0)
-  await s.request('/auth/me');s.offline()
+  await s.request('/auth/me');await settle();s.offline()
   await assert.rejects(s.request(path),/не сохранён/)
 })
 test('logout clears the active account local calendar',async()=>{
@@ -94,7 +95,7 @@ test('latest snapshot removes deleted events from older overlapping saved ranges
   const s=setup();await seed(s)
   s.setRemote(null)
   const smaller='/tasks?start=2026-11-19T00%3A00%3A00Z&end=2026-11-25T00%3A00%3A00Z'
-  await s.request(smaller);s.offline()
+  await s.request(smaller);await settle();s.offline()
   assert.deepEqual(await s.request(path),[])
 })
 test('a local edit made during sync is retained and rebased for its next send',async()=>{
@@ -112,4 +113,45 @@ test('a local edit made during sync is retained and rebased for its next send',a
   const pending=(await s.engine.status()).pending[0]
   assert.equal(pending.expected.title,'Первое');assert.equal(pending.changes.title,'Второе')
   await s.engine.sync(s.send);assert.equal((await s.engine.status()).pending.length,0)
+})
+
+test('saved account, calendar and todos render before a stalled online connection responds',async()=>{
+  const s=setup();await seed(s)
+  const stalled=()=>new Promise(()=>{})
+  const results=await Promise.race([
+    Promise.all(['/auth/me',path,'/todos'].map(p=>s.engine.request(p,'GET',undefined,stalled))),
+    new Promise((_,reject)=>setTimeout(()=>reject(Error('Local display waited for the network')),100))
+  ])
+  assert.equal(results[0].email,'alice@example.com')
+  assert.equal(results[1][0].title,'Встреча')
+  assert.equal(results[2][0].title,'Задача')
+})
+test('background refresh updates the next render without a notification loop',async()=>{
+  const s=setup();await seed(s)
+  let changes=0
+  const engine=createOfflineCalendar({store:s.store,isOnline:()=>true,notify:changed=>{if(changed)changes++}})
+  s.setRemote({...event,title:'С сервера'})
+  assert.equal((await engine.request(path,'GET',undefined,s.send))[0].title,'Встреча')
+  await settle()
+  assert.equal(changes,1)
+  assert.equal((await engine.request(path,'GET',undefined,s.send))[0].title,'С сервера')
+  await settle();assert.equal(changes,1)
+})
+test('background refresh keeps local pending edits over server data',async()=>{
+  const s=setup();await seed(s);s.offline()
+  await s.request('/tasks/event-a','PUT',input({...event,title:'Моя правка'}))
+  s.online();s.setRemote({...event,title:'Другая правка'})
+  assert.equal((await s.request(path))[0].title,'Моя правка')
+  await settle()
+  s.offline();assert.equal((await s.request(path))[0].title,'Моя правка')
+  assert.equal((await s.engine.status()).pending[0].expected.title,'Встреча')
+})
+test('expired online sessions are reported after the local first frame without deleting drafts',async()=>{
+  const s=setup();await seed(s)
+  const accounts=[]
+  const engine=createOfflineCalendar({store:s.store,isOnline:()=>true,notifyAccount:user=>accounts.push(user)})
+  const denied=async()=>{throw Object.assign(Error('Войдите'),{status:401})}
+  assert.equal((await engine.request('/auth/me','GET',undefined,denied)).email,'alice@example.com')
+  await settle();assert.deepEqual(accounts,[null])
+  assert.ok(s.records.has('account:alice@example.com'))
 })

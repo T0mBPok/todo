@@ -30,8 +30,10 @@ export function covers(snapshots, range) {
 }
 
 // Injected storage and transport make account isolation and replay testable.
-export function createOfflineCalendar({store, notify=()=>{}, isOnline=()=>navigator.onLine !== false}) {
+export function createOfflineCalendar({store, notify=()=>{}, notifyAccount=()=>{}, isOnline=()=>navigator.onLine !== false}) {
   let unavailable = false, syncing = false, networkDown = !isOnline(), sessionEmail = null
+  const refreshing = new Map()
+  let checkingAccount
   const accountKey = user => 'account:' + user.email.toLowerCase()
   async function account() {
     const user = await store.get('active-user')
@@ -98,6 +100,50 @@ export function createOfflineCalendar({store, notify=()=>{}, isOnline=()=>naviga
     return {...item.expected,...item.changes}
   }
 
+  async function verifiedAccount(user, send) {
+    if (!checkingAccount) checkingAccount = (async () => {
+      try {
+        const current = await send('/auth/me','GET')
+        networkDown = false
+        const active = await store.get('active-user')
+        if (active?.email.toLowerCase() === user.email.toLowerCase()) {
+          await remember(current)
+          notifyAccount(current)
+        }
+        return current
+      } catch (error) {
+        const active = await store.get('active-user')
+        if (error.status === 401 && active?.email.toLowerCase() === user.email.toLowerCase()) notifyAccount(null)
+        throw error
+      }
+    })().finally(() => { checkingAccount = null })
+    const current = await checkingAccount
+    return current.email.toLowerCase() === user.email.toLowerCase()
+  }
+
+  function revalidate(path, user, send) {
+    const key = accountKey(user) + ':' + path
+    if (refreshing.has(key)) return
+    const work = (async () => {
+      try {
+        if (!(await verifiedAccount(user,send)) || path === '/auth/me') return
+        const result = await send(path,'GET')
+        const active = await account()
+        if (active?.email.toLowerCase() !== user.email.toLowerCase()) return
+        const state = await data(user)
+        const range = rangeOf(path)
+        const previous = path === '/todos' ? state.todos :
+          state.snapshots.find(s => s.path === path)?.tasks || mergeSnapshots(state.snapshots).filter(task => overlaps(task,range))
+        await saveResponse(path,result,user)
+        if (JSON.stringify(previous) !== JSON.stringify(result)) notify(true)
+        networkDown = false
+      } catch (error) {
+        if (error.network) networkDown = true
+      } finally { refreshing.delete(key);notify() }
+    })()
+    refreshing.set(key,work)
+  }
+
   async function request(path, method, body, send) {
     // Online operation must remain usable if the device refuses IndexedDB.
     let user, state = empty()
@@ -105,6 +151,15 @@ export function createOfflineCalendar({store, notify=()=>{}, isOnline=()=>naviga
     if (unavailable) return send(path, method, body)
     try { if (user) state = await data(user) }
     catch { unavailable = true;return send(path,method,body) }
+    // Render local data before any connection check, even if the OS says online.
+    // A captive portal or a stalled mobile connection must never delay the calendar.
+    if (method === 'GET' && user && (path === '/auth/me' || path === '/todos' || path.startsWith('/tasks?'))) {
+      try {
+        const result = await cached(path,user)
+        if (isOnline()) revalidate(path,user,send)
+        return result
+      } catch { /* This range has not been saved yet; use the network below. */ }
+    }
     const isEventEdit = method === 'PUT' && /^\/tasks\/[^/?]+$/.test(path)
     const id = path.match(/^\/tasks\/([^/?]+)/)?.[1]
     if (isEventEdit && (!isOnline() || state.pending[id])) {

@@ -101,7 +101,13 @@ async function todosChanged(changed=[]) {
 const taskRange = ref(null)
 function updateTaskRange(range) { taskRange.value = range }
 let refreshVersion=0
-async function refresh() { const version=++refreshVersion; const [result, todoResult]=await Promise.all([listTasks(taskRange.value || visibleRange(day.value,view.value)),request('/todos')]); if(version===refreshVersion) {tasks.value=result;todos.value=todoResult} }
+async function refresh() {
+  const version=++refreshVersion
+  await Promise.all([
+    listTasks(taskRange.value || visibleRange(day.value,view.value)).then(result=>{if(version===refreshVersion)tasks.value=result}),
+    request('/todos').then(result=>{if(version===refreshVersion)todos.value=result})
+  ])
+}
 watch(taskRange,()=>refreshSafely())
 async function refreshSafely() { try { await refresh() } catch (error) { message.value = errorMessage(error) } }
 function readyCommand() {

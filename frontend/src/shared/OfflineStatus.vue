@@ -6,11 +6,11 @@ const state = ref({pending:[],offline:false,syncing:false})
 const shellReady = ref(false), expanded = ref(false)
 let timer, mounted = false
 async function update() { if (mounted) state.value = await offlineCalendar.status() }
-async function reconnect() {
+async function reconnect(event) {
   const before = await offlineCalendar.status()
   await offlineCalendar.sync(networkRequest)
   await update()
-  if (before.offline && !state.value.offline) window.dispatchEvent(new Event('impulse:data-changed'))
+  if ((before.offline || event?.type === 'online') && !state.value.offline) window.dispatchEvent(new Event('impulse:data-changed'))
 }
 async function warm() {
   if (navigator.onLine === false) return
