@@ -56,6 +56,22 @@ class TaskService:
         if task is None: raise HTTPException(404,'Задача не найдена')
         return task
 
+    def offline_edit(self, task_id, edit):
+        calendar_lock(self.session)
+        task = self.require(task_id)
+        if edit.expected.id != task_id:
+            raise HTTPException(422, 'Неверное событие в локальной правке.')
+        if task.recurrence or task.series_parent_id or edit.expected.recurrence or edit.expected.series_parent_id or edit.changes.recurrence:
+            raise HTTPException(409, 'Для изменения повторяющихся событий подключитесь к интернету.')
+        current = TaskRead.model_validate(task)
+        fields = set(TaskInput.model_fields)
+        # A retry after a lost response must acknowledge the already applied PUT.
+        if current.model_dump(include=fields) == edit.changes.model_dump():
+            return task
+        if current != edit.expected:
+            raise HTTPException(409, 'Событие уже изменено на другом устройстве. Локальная правка сохранена.')
+        return self.update(task_id, edit.changes)
+
     def create(self,data):
         calendar_lock(self.session)
         task=self.dao.add(data)

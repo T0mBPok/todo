@@ -3,9 +3,10 @@ import { errorMessage } from './shared/errors.js'
 import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import TodoApp from './entities/todos/TodoApp.vue'
 import CalendarApp from './CalendarApp.vue'
-import {request} from './shared/api.js'
+import {offlineCalendar,request} from './shared/api.js'
 import PasswordInput from './shared/PasswordInput.vue'
 import FullscreenControl from './shared/FullscreenControl.vue'
+import OfflineStatus from './shared/OfflineStatus.vue'
 
 const globalError = ref('')
 function showGlobalError(event) { globalError.value = event.detail }
@@ -34,6 +35,9 @@ const googleConflicts = ref([])
 const syncBusy = ref(false)
 const message = ref('')
 const revision = ref(0)
+function offlineDataChanged() { revision.value++ }
+onMounted(() => window.addEventListener('impulse:data-changed',offlineDataChanged))
+onUnmounted(() => window.removeEventListener('impulse:data-changed',offlineDataChanged))
 
 async function loadUser() {
   error.value = ''
@@ -165,6 +169,8 @@ function backToAccountForm() {
 }
 
 async function logout() {
+  const local = await offlineCalendar.status()
+  if (local.pending.length && !window.confirm('На устройстве есть неотправленные правки. При выходе они будут удалены. Всё равно выйти?')) return
   error.value = ''
   try {
     await request('/auth/logout', 'POST')
@@ -325,6 +331,7 @@ async function googleAction(action, payload) {
     </form>
   </main>
   <template v-else>
+    <OfflineStatus :key="user.email" />
     <header class="mode-switch workspace-header" :class="{'has-calendar':mode==='calendar'}" :inert="googleOpen">
       <div class="impulse-brand"><span class="impulse-mark" aria-hidden="true">↯</span><span>Импульс<small>ЛИЧНЫЙ ПЛАНИРОВЩИК</small></span></div>
       <div id="calendar-toolbar-host" v-show="mode==='calendar'" class="calendar-toolbar-host"></div>

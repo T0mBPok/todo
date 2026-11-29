@@ -1,7 +1,14 @@
 import { AppError, publicMessage } from './errors.js'
+import {createOfflineCalendar} from './offlineCalendar.js'
+import {offlineStore} from './offlineStore.js'
 export { errorMessage } from './errors.js'
 
-export async function request(path, method = 'GET', body) {
+export const offlineCalendar = createOfflineCalendar({store:offlineStore,notify:changed => {
+  window.dispatchEvent(new Event('impulse:offline-changed'))
+  if (changed) window.dispatchEvent(new Event('impulse:data-changed'))
+}})
+
+export async function networkRequest(path, method = 'GET', body) {
   let response
   try {
     response = await fetch('/api' + path, {
@@ -9,9 +16,14 @@ export async function request(path, method = 'GET', body) {
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   } catch (_) {
-    throw new AppError('Не удалось связаться с сервисом. Проверьте интернет и попробуйте ещё раз.')
+    const error = new AppError('Не удалось связаться с сервисом. Проверьте интернет и попробуйте ещё раз.')
+    error.network = true
+    throw error
   }
   return readApiResponse(response)
+}
+export function request(path, method = 'GET', body) {
+  return offlineCalendar.request(path,method,body,networkRequest)
 }
 export async function readApiResponse(response, fallback = 'Не удалось выполнить действие. Попробуйте ещё раз.') {
   if (response.status === 204) return null

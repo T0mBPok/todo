@@ -5,7 +5,7 @@ const props=defineProps({refreshToken:{type:Number,default:0}})
 import { onMounted, nextTick, ref, computed, watch } from 'vue'
 import { confirmPlan } from './entities/plans/api'
 import { listTasks } from './entities/tasks/api'
-import { request, localDate } from './shared/api'
+import { offlineCalendar, request, localDate } from './shared/api'
 import { dateKey, fromKey, addDays, monthDays, moveDate, visibleRange } from './shared/calendar'
 import MicIcon from './features/voice/MicIcon.vue'
 import { useVoiceInput } from './features/voice/useVoiceInput'
@@ -258,7 +258,7 @@ async function savedFromPreview(date, events) {
 onMounted(async () => {
   await refreshSafely()
   try { const state = await request('/health'); aiReady.value = state.ai_configured; modelName.value = state.ai_model; aiProvider.value = state.ai_provider }
-  catch (error) { message.value = errorMessage(error) }
+  catch (error) { if (!(await offlineCalendar.status()).offline) message.value = errorMessage(error) }
 })
 watch(()=>props.refreshToken,()=>refreshSafely())
 </script>

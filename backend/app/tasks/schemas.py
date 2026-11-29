@@ -37,3 +37,9 @@ class TaskRead(TaskInput):
     occurrence_id: str | None = None
     series_parent_id: UUID | None = None
     series_original_start: AwareDatetime | None = None
+
+
+class OfflineTaskEdit(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected: TaskRead
+    changes: TaskInput
