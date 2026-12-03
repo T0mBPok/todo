@@ -61,11 +61,18 @@ class CommandService:
         today = datetime.now(zone).date()
         explicit_days = {anchor(match.group(), today) for match in ANCHOR.finditer(canonical_date_anchors(request.text,today))}
         from app.plans.prompts import normalize_transcript
+        from app.plans.content import split_description, extract_event_content
+        creation_text, explicit_description = split_description(request.text)
+        if not (explicit_scheduled_creation(request.text) or dated_daypart_creation(creation_text)
+                or declarative_calendar_add(creation_text)):
+            creation_text, explicit_description = request.text, ''
         time_reviews = []
         normalized_command = normalize_transcript(
-            resolve_colloquial_ranges(request.text, request.timezone, reviews=time_reviews)
+            resolve_colloquial_ranges(creation_text, request.timezone, reviews=time_reviews)
         )
-        daypart_create = None if request.context_task_id else dated_daypart_creation(request.text)
+        daypart_create = dated_daypart_creation(creation_text)
+        if request.context_task_id and not explicit_scheduled_creation(creation_text):
+            daypart_create = None
         if (daypart_create and daypart_create[0] and re.search(r'\b(?:этой|текущей)\s+неделе\b', request.text, re.I)
                 and anchor(daypart_create[0], today).isocalendar()[:2] != today.isocalendar()[:2]):
             daypart_create = None
@@ -85,10 +92,11 @@ class CommandService:
                     raise HTTPException(422, 'Начало и конец совпадают. Уточните время окончания.')
                 if end < start:
                     end += timedelta(days=1)
-            task = TaskInput(title=title, start=start, end=end)
+            content = extract_event_content(title, explicit_description)
+            task = TaskInput(title=content.title, description=content.description, start=start, end=end)
             normalized = normalized_command
             draft = PlanService(self.session).save_draft(
-                request, PlanOutput(tasks=[task], note=f'Понял: {title}, {start:%d.%m %H:%M}–{end:%d.%m %H:%M}.',
+                request, PlanOutput(tasks=[task], note=f'Понял: {content.title}, {start:%d.%m %H:%M}–{end:%d.%m %H:%M}.',
                                     normalized_text=normalized))
             plan = PlanRead.model_validate(draft)
             plan.normalized_text = normalized
@@ -108,9 +116,14 @@ class CommandService:
             decision = Decision(intent='manage', note=f'Удалить событие на {day:%d.%m} в {start_time}.',
                                 operations=[SelectedOperation(action='delete', refs=list(mapping), scope='occurrence')])
         else:
+            known_create = explicit_scheduled_creation(creation_text)
             if config.AI_PROVIDER == 'gigachat':
-                normalized_command, _ = AIPlanner().normalize(normalized_command)
-            if (explicit_scheduled_creation(request.text)
+                try:
+                    normalized_command, _ = AIPlanner().normalize(normalized_command)
+                except HTTPException:
+                    if not known_create:
+                        raise
+            if (known_create
                     or len(request.text) > 750 and explicit_calendar_add(request.text)
                     or not request.context_task_id and declarative_calendar_add(normalized_command)):
                 decision = Decision(intent='create', note='')
@@ -120,8 +133,11 @@ class CommandService:
                 decision = interpret_calendar(model_request, context)
         if decision.intent=='clarify':raise HTTPException(422,decision.note)
         if decision.intent=='create':
-            plan_request = PlanRequest(text=decision.create_text or normalized_command, timezone=request.timezone)
-            plan_request._spoken_text = request.text
+            planning_text = decision.create_text or normalized_command
+            if explicit_description:
+                planning_text += '\nОписание: ' + explicit_description
+            plan_request = PlanRequest(text=planning_text, timezone=request.timezone)
+            plan_request._spoken_text = creation_text
             if config.AI_PROVIDER == 'gigachat':
                 plan_request._normalized_text = normalized_command
             plan = PlanService(self.session).create(plan_request)

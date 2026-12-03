@@ -16,6 +16,7 @@ from app.tasks.schemas import TaskInput
 from app.plans.dates import ANCHOR, TIME_RANGE, enforce_date_context, enforce_spoken_time, spoken_slots, words, canonical_date_anchors
 from app.recurrences.speech import apply_spoken_recurrence
 from app.plans.prompts import planning_prompt, normalize_transcript, normalization_prompt
+from app.plans.content import clean_event_title, split_description, preserve_description
 
 class ExtractedPlan(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -25,6 +26,7 @@ class ExtractedPlan(BaseModel):
     review: list[PlanCheck] = Field(default_factory=list, max_length=30)
 
 def has_explicit_duration(text):
+    text, _ = split_description(text)
     text = normalize_transcript(text)
     return bool(TIME_RANGE.search(text) or re.search(
         r'\b(?:час\w*|минут\w*|секунд\w*|полчаса|полтора|полторы|до)\b', text, re.I))
@@ -36,6 +38,7 @@ def parse_plan(content, spoken, timezone_name, duration_source=None):
         slots=list(spoken_slots(normalize_transcript(spoken)))
         for raw in value['tasks']:
             if not isinstance(raw,dict) or not isinstance(raw.get('title'),str):continue
+            raw['title'] = clean_event_title(raw['title'])
             raw['title'] = restore_literal_recipients(spoken, raw['title'])
             if isinstance(raw.get('description'), str):
                 raw['description'] = restore_literal_recipients(spoken, raw['description'])
@@ -159,7 +162,7 @@ class AIPlanner:
             # Explicit descriptions survive even if transcript normalization drops them.
             detail=re.search(r'(?:в\s+описании|описание(?:\s+задачи)?|детали)\s*[:—-]\s*(.+)',request.text,re.I|re.S)
             if len(parsed.tasks)==1 and detail:
-                parsed.tasks[0].description=detail.group(1).strip()[:5000]
+                parsed.tasks[0].description=preserve_description(detail.group(1).strip()[:5000], parsed.tasks[0].description)
             date_source = spoken if ANCHOR.search(spoken) else request.text
             parsed.tasks = enforce_date_context(parsed.tasks, date_source, request.timezone)
             # The small model can copy example durations. Apply the documented

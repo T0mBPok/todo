@@ -101,6 +101,15 @@ _IMPERATIVE_DAYPART_CREATE = re.compile(
     r'(?P<part>утра|дня|вечера|ночи)[.!]?', re.I,
 )
 
+_DATED_TITLE_FIRST = re.compile(
+    rf'\s*(?:на|в)\s+(?P<day>{ANCHOR.pattern})\s*,?\s*'
+    r'(?:(?:на|в)\s+(?:этой|текущей)\s+неделе\s*,?\s*)?'
+    r'(?P<title>[^.!?;\n]+?)\s+(?:на|в)\s+(?P<hour>'
+    + '|'.join(sorted(SPOKEN_HOURS, key=len, reverse=True))
+    + r'|[01]?\d|2[0-3])(?::(?P<minute>[0-5]\d))?(?:\s+час(?:а|ов)?)?\s+'
+    r'(?P<part>утра|дня|вечера|ночи)[.!]?', re.I,
+)
+
 
 def dated_daypart_creation(text):
     """One dated event with a spoken day part; no calendar selection or LLM.
@@ -108,7 +117,8 @@ def dated_daypart_creation(text):
     Time precedes the title. «Поездка на четыре дня» is a duration and does
     not match; «на воскресенье на четыре дня занятие» starts at 16:00.
     """
-    match = _DATED_DAYPART_CREATE.fullmatch(text) or _IMPERATIVE_DAYPART_CREATE.fullmatch(text)
+    match = (_DATED_DAYPART_CREATE.fullmatch(text) or _IMPERATIVE_DAYPART_CREATE.fullmatch(text)
+             or _DATED_TITLE_FIRST.fullmatch(text))
     if not match or CHANGES_EXISTING.search(text):
         return None
     title = match['title'].strip()
@@ -139,8 +149,11 @@ def explicit_calendar_add(text):
 
 def explicit_scheduled_creation(text):
     """An explicit add must not mutate a previously selected event."""
+    from app.plans.content import split_description
+    text, _ = split_description(text)
+    text = re.sub(r'\b(?:на|в)\s+(?:этой|текущей)\s+неделе\b', '', text, flags=re.I)
     return bool(
-        re.search(r'\b(?:поставь|ставь|став|добавь|запланируй|внеси|создай|запиши)(?:те)?\b', text, re.I)
+        re.search(r'\b(?:постав(?:ь|им|ишь|ите)|ставь|став|добав(?:ь|им)|запланируй|внеси|создай|запиши)(?:те)?\b', text, re.I)
         and re.search(CLOCK, normalize_clock_minutes(text))
         and not CHANGES_EXISTING.search(text)
         and not re.search(r'\b(?:эту?|это|его|е[её]|этому|этой|длительность|описание)\b|[?]',text,re.I)

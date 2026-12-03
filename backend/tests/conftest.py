@@ -8,6 +8,14 @@ import sys
 from datetime import datetime,timezone
 import pytest
 
+@pytest.fixture(autouse=True)
+def isolated_event_content_provider(monkeypatch):
+    # API/unit tests never depend on an external semantic editor. Tests of
+    # its contract install their own response after this default fallback.
+    def offline(*args, **kwargs):
+        raise RuntimeError('test_provider_offline')
+    monkeypatch.setattr('app.plans.content.ai_post', offline)
+
 @pytest.fixture
 def november24_clock(monkeypatch):
     class ReferenceDateTime(datetime):
