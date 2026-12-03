@@ -118,6 +118,7 @@ def test_screenshot_creates_correct_event_in_large_calendar_despite_bad_model_en
 
 
 @pytest.mark.parametrize('recipient', ['волокитину', 'Алексею Волокитину', 'Иванову', 'Сергею Петрову'])
+@pytest.mark.usefixtures('november24_clock')
 def test_contact_names_keep_spoken_spelling_in_cleanup_and_plan(monkeypatch, recipient):
     from app.plans import ai
     changed = recipient.replace('волокитину', 'волокитиной').replace('Волокитину', 'Волокитиной').replace('Иванову', 'Ивановой').replace('Петрову', 'Петровой')

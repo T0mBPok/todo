@@ -8,7 +8,7 @@ from app.commands.models import Command
 from app.commands.dao import CommandDAO
 from app.commands.calendar_clear import ENTITY as CALENDAR_CLEAR, is_calendar_clear, prepare_clear
 from app.commands.ai import interpret
-from app.commands.matching import declarative_calendar_add, deletion_request, exact_title, explicit_calendar_add, explicit_scheduled_creation, score_name, timed_creation, timed_deletion, tokens
+from app.commands.matching import declarative_calendar_add, dated_daypart_creation, deletion_request, exact_title, explicit_calendar_add, explicit_scheduled_creation, score_name, timed_creation, timed_deletion, tokens
 from app.commands.recurrence import existing_recurrence
 from app.tasks.models import Task
 from app.tasks.schemas import TaskRead,TaskInput
@@ -65,12 +65,18 @@ class CommandService:
         normalized_command = normalize_transcript(
             resolve_colloquial_ranges(request.text, request.timezone, reviews=time_reviews)
         )
-        exact_create = None if time_reviews else timed_creation(normalized_command)
+        daypart_create = None if request.context_task_id else dated_daypart_creation(request.text)
+        if (daypart_create and daypart_create[0] and re.search(r'\b(?:этой|текущей)\s+неделе\b', request.text, re.I)
+                and anchor(daypart_create[0], today).isocalendar()[:2] != today.isocalendar()[:2]):
+            daypart_create = None
+        exact_create = daypart_create if daypart_create else None if time_reviews else timed_creation(normalized_command)
         if exact_create:
             day_word, title, first, last = exact_create
-            day = anchor(day_word, today)
+            day = anchor(day_word, today) if day_word else today
             start_hour, start_minute = clock(first)
             start = datetime(day.year, day.month, day.day, start_hour, start_minute, tzinfo=zone)
+            if not day_word and start <= datetime.now(zone):
+                start += timedelta(days=1)
             end = start + timedelta(hours=1)
             if last is not None:
                 end_hour, end_minute = clock(last)

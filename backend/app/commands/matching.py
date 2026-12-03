@@ -1,7 +1,7 @@
 """Ground names and deletion corrections in actual calendar events."""
 import re
 from difflib import SequenceMatcher
-from app.plans.dates import ANCHOR, CLOCK, START_TIME, normalize_clock_minutes
+from app.plans.dates import ANCHOR, CLOCK, START_TIME, SPOKEN_HOURS, normalize_clock_minutes, normalize_clock_dayparts
 from app.commands.schemas import Interpretation,Operation
 
 ALIASES={'пару':'пара','пары':'пара','паре':'пара','парой':'пара','универ':'университет','универе':'университет','универа':'университет','университете':'университет','университета':'университет','валибол':'волейбол','волейболу':'волейбол','боскибол':'баскетбол','баскетболу':'баскетбол'}
@@ -83,6 +83,44 @@ def timed_creation(text):
             return None
         return match['day'], title, f'{hour:02d}:{minute:02d}', None
     return match['day'], title, match['start'], match['end']
+
+
+_DATED_DAYPART_CREATE = re.compile(
+    rf'\s*(?:на|в)\s+(?P<day>{ANCHOR.pattern})\s*,?\s*'
+    r'(?:(?:на|в)\s+(?:этой|текущей)\s+неделе\s*,?\s*)?'
+    r'(?P<preposition>на|в)\s+(?P<hour>' + '|'.join(sorted(SPOKEN_HOURS, key=len, reverse=True))
+    + r'|[01]?\d|2[0-3])(?::(?P<minute>[0-5]\d))?(?:\s+час(?:а|ов)?)?\s+'
+    r'(?P<part>утра|дня|вечера|ночи)\s+(?P<title>[^.!?;\n]+)[.!]?', re.I,
+)
+
+_IMPERATIVE_DAYPART_CREATE = re.compile(
+    r'\s*(?:поставь|добавь|запланируй)\s+(?:мне\s+)?(?P<title>[\w -]+?)\s+'
+    rf'(?:(?:на\s+)?(?P<day>{ANCHOR.pattern})\s+)?(?:на|в)\s+'
+    r'(?P<hour>' + '|'.join(sorted(SPOKEN_HOURS, key=len, reverse=True))
+    + r'|[01]?\d|2[0-3])(?::(?P<minute>[0-5]\d))?(?:\s+час(?:а|ов)?)?\s+'
+    r'(?P<part>утра|дня|вечера|ночи)[.!]?', re.I,
+)
+
+
+def dated_daypart_creation(text):
+    """One dated event with a spoken day part; no calendar selection or LLM.
+
+    Time precedes the title. «Поездка на четыре дня» is a duration and does
+    not match; «на воскресенье на четыре дня занятие» starts at 16:00.
+    """
+    match = _DATED_DAYPART_CREATE.fullmatch(text) or _IMPERATIVE_DAYPART_CREATE.fullmatch(text)
+    if not match or CHANGES_EXISTING.search(text):
+        return None
+    title = match['title'].strip()
+    if (len(title) > 200 or not re.search(r'[а-яёa-z]', title, re.I)
+            or ANCHOR.search(title) or re.search(CLOCK, title)
+            or re.search(r'\b(?:поездк\w*|отпуск\w*|путешеств\w*|командировк\w*)\b', title, re.I)
+            or re.search(r'\b(?:и|потом|затем|это|эту|его|покажи|какие|час\w*|минут\w*|секунд\w*|полчаса|полтора|полторы)\b', title, re.I)):
+        return None
+    hour = SPOKEN_HOURS.get(match['hour'].casefold())
+    hour = int(match['hour']) if hour is None else hour
+    first = normalize_clock_dayparts(f'{hour:02d}:{match["minute"] or "00"} {match["part"]}')
+    return match['day'], title[:1].upper() + title[1:], first, None
 
 
 _ADD_TO_CALENDAR = re.compile(
