@@ -9,6 +9,8 @@ from app.plans import ai
 from app.commands import grounded_ai
 from test_api import client
 
+pytestmark = pytest.mark.usefixtures('november24_clock')
+
 # Generated unseen letter fragments exercise a structural rule, not a typo list.
 @pytest.mark.parametrize('letters',[''.join(x) for x in itertools.product('ндяч',repeat=3)])
 @pytest.mark.parametrize('zeros',['0','00','000'])

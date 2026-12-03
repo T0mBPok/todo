@@ -9,6 +9,8 @@ from app.commands import grounded_ai
 from app.plans import ai
 from test_api import client
 
+pytestmark = pytest.mark.usefixtures('november24_clock')
+
 
 def test_spoken_tomsk_range_survives_utc_model_error_and_auto_save(client, monkeypatch):
     api, _ = client

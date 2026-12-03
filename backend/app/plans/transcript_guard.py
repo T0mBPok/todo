@@ -1,7 +1,7 @@
 """Validate an LLM's transcript edit, independently of ASR spelling variants."""
 import re
 from difflib import SequenceMatcher
-from app.plans.dates import ANCHOR, CLOCK, normalize_clock_dayparts
+from app.plans.dates import ANCHOR, CLOCK, normalize_clock_dayparts, normalize_clock_minutes
 
 # ASR sometimes emits zero(s) instead of letters in a word beside a clock.
 # Only this non-numeric residue may lose digits; real quantities stay protected.
@@ -42,7 +42,7 @@ def explicit_clock_text(text):
 
 
 def temporal_signature(text):
-    text=without_zero_residue(text)
+    text=normalize_clock_minutes(without_zero_residue(text))
     # Preserve the order too: the same bag of times can belong to wrong events.
     numbers=re.findall(r'\d+',text)
     anchors=[m.group().casefold() for m in ANCHOR.finditer(text)]

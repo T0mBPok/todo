@@ -16,8 +16,8 @@ _lock = Lock()
 @lru_cache(maxsize=1)
 def get_model():
     from faster_whisper import WhisperModel
-    return WhisperModel(os.getenv('WHISPER_MODEL_PATH', '/models/whisper-small'),
-                        device='cpu', compute_type='int8', cpu_threads=4, local_files_only=True)
+    return WhisperModel('/models/whisper-medium',
+                        device='cpu', compute_type='int8', cpu_threads=2, local_files_only=True)
 
 def whisper_transcribe(audio: bytes):
     started = perf_counter()
@@ -25,9 +25,13 @@ def whisper_transcribe(audio: bytes):
         path = Path(directory) / 'recording.audio'
         path.write_bytes(audio)
         try:
+            # Reject unreadable uploads before loading a large model into RAM.
+            with av.open(str(path)) as container:
+                if not container.streams.audio:
+                    raise ValueError('No audio stream')
             with _lock:
                 segments, _ = get_model().transcribe(str(path), language='ru', vad_filter=True,
-                    beam_size=5, temperature=0, condition_on_previous_text=True,
+                    beam_size=5, temperature=0, condition_on_previous_text=False,
                     initial_prompt='Планирование задач на русском языке. Занятия, пара в университете, волейбол, баскетбол, тренировка, встреча. Дни: завтра, суббота, воскресенье.')
                 text = ' '.join(segment.text.strip() for segment in segments).strip()
         except (ValueError, av.error.FFmpegError) as error:
@@ -40,11 +44,18 @@ def whisper_transcribe(audio: bytes):
         log_dependency('whisper', 'transcribe', started, 422, 'no_speech')
         raise HTTPException(422, 'Речь не обнаружена. Говорите ближе к микрофону и повторите запись.')
     log_dependency('whisper', 'transcribe', started, 200)
-    return {'text': text, 'engine':'Whisper Small', 'warning':'Запасной движок: GigaAM недоступна.'}
+    return {'text': text, 'engine':'Whisper Medium', 'warning':''}
 
 
 def _transcribe_audio(audio: bytes):
     started = perf_counter()
+    engine = os.getenv('SPEECH_ENGINE', 'whisper').strip().lower()
+    if engine not in {'whisper', 'gigaam'}:
+        raise HTTPException(503, 'На сервере указан неизвестный движок распознавания речи.')
+    if engine == 'whisper':
+        result = whisper_transcribe(audio)
+        result['seconds'] = round(perf_counter() - started, 2)
+        return result
     speech_url = os.getenv('SPEECH_URL', 'http://speech:8001').rstrip('/')
     use_fallback = os.getenv('SPEECH_LOCAL_FALLBACK', '1') == '1'
     if not speech_url:
@@ -73,6 +84,7 @@ def _transcribe_audio(audio: bytes):
         if not use_fallback:
             raise HTTPException(503, 'Сервис распознавания речи недоступен. Попробуйте позже или введите команду текстом.') from None
         result=whisper_transcribe(audio)
+        result['warning']='Запасной движок: GigaAM недоступна.'
         result['seconds']=round(perf_counter()-started,2)
         return result
 

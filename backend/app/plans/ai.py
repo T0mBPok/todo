@@ -25,6 +25,7 @@ class ExtractedPlan(BaseModel):
     review: list[PlanCheck] = Field(default_factory=list, max_length=30)
 
 def has_explicit_duration(text):
+    text = normalize_transcript(text)
     return bool(TIME_RANGE.search(text) or re.search(
         r'\b(?:час\w*|минут\w*|секунд\w*|полчаса|полтора|полторы|до)\b', text, re.I))
 
@@ -41,7 +42,11 @@ def parse_plan(content, spoken, timezone_name, duration_source=None):
             title_words=set(words(raw['title']))
             matches=[len(title_words & set(words(clause))) for clause,_,_ in slots]
             best=max(matches,default=0)
-            grounded_start=best>0 and matches.count(best)==1 and ANCHOR.search(
+            # A single date/time can precede a separately dictated title:
+            # «На 6 декабря поставь в 04:00 дня. Тестовое занятие».
+            single_slot = len(value['tasks']) == 1 and len(slots) == 1
+            matched_slot = slots[0] if single_slot else slots[matches.index(best)] if best > 0 and matches.count(best) == 1 else None
+            grounded_start=matched_slot is not None and ANCHOR.search(
                 canonical_date_anchors(spoken,datetime.now(ZoneInfo(timezone_name)).date()))
             if grounded_start and not has_explicit_duration(spoken if duration_source is None else duration_source):
                 # Date, local clock and default duration come from the request,
@@ -50,21 +55,20 @@ def parse_plan(content, spoken, timezone_name, duration_source=None):
                 now=datetime.now(ZoneInfo(timezone_name))
                 candidate=TaskInput(title=raw['title'],start=now,end=now+timedelta(hours=1))
                 enforce_date_context([candidate],spoken,timezone_name)
-                clause=slots[matches.index(best)][0]
+                clause=matched_slot[0]
                 if not enforce_spoken_time([candidate],clause,timezone_name):
                     raw['start']=candidate.start.isoformat()
                     raw['end']=candidate.end.isoformat()
             try:
-                for field in ('start','end'):TypeAdapter(AwareDatetime).validate_python(raw.get(field))
-            except ValidationError as error:
+                timestamps = [TypeAdapter(AwareDatetime).validate_python(raw.get(field)) for field in ('start','end')]
+                if timestamps[1] <= timestamps[0]:
+                    raise ValueError('Invalid model interval')
+            except (ValidationError, ValueError) as error:
                 # Repair only a fully spoken, uniquely matched interval with a
                 # date. Invalid model JSON must not become an invented schedule.
                 if not ANCHOR.search(canonical_date_anchors(spoken,datetime.now(ZoneInfo(timezone_name)).date())):continue
-                tokens=set(words(raw['title']))
-                scores=[len(tokens & set(words(clause))) for clause,_,_ in slots]
-                best=max(scores,default=0)
-                if not best or scores.count(best)!=1:continue
-                clause,_,last=slots[scores.index(best)]
+                if matched_slot is None:continue
+                clause,_,last=matched_slot
                 if not last:continue
                 now=datetime.now(ZoneInfo(timezone_name))
                 candidate=TaskInput(title=raw['title'],start=now,end=now+timedelta(hours=1))

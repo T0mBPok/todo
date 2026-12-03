@@ -16,8 +16,8 @@ def november24_clock(monkeypatch):
             point=cls(2026,11,24,5,0,tzinfo=timezone.utc)
             return point.astimezone(tz) if tz is not None else point.replace(tzinfo=None)
     for name in ('app.plans.ai','app.plans.dates','app.plans.prompts',
-                 'app.plans.colloquial_time','app.commands.service','app.commands.context',
-                 'test_mixed_numeric_calendar'):
+                 'app.plans.colloquial_time','app.commands.service','app.commands.context','app.recurrences.speech',
+                 'test_mixed_numeric_calendar','test_spoken_time','test_transcript_guard'):
         module=sys.modules.get(name)
         if module is not None and hasattr(module,'datetime'):
             monkeypatch.setattr(module,'datetime',ReferenceDateTime)

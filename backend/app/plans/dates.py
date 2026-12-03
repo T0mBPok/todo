@@ -62,8 +62,26 @@ DAYPART_ALIASES = {
 }
 DAYPART_TOKENS = '|'.join(sorted(DAYPART_ALIASES,key=len,reverse=True))
 
+SPOKEN_HOURS = {
+    'час': 1, 'один': 1, 'одного': 1, 'два': 2, 'двух': 2,
+    'три': 3, 'трёх': 3, 'трех': 3, 'четыре': 4, 'четырёх': 4, 'четырех': 4,
+    'пять': 5, 'пяти': 5, 'шесть': 6, 'шести': 6, 'семь': 7, 'семи': 7,
+    'восемь': 8, 'восьми': 8, 'девять': 9, 'девяти': 9, 'десять': 10, 'десяти': 10,
+    'одиннадцать': 11, 'одиннадцати': 11, 'двенадцать': 12, 'двенадцати': 12,
+}
+SPOKEN_DAYPART_CLOCK = re.compile(
+    r'\b((?:в|во|на|к|с|до)\s+)(' + '|'.join(sorted(SPOKEN_HOURS, key=len, reverse=True))
+    + r')(?:\s+час(?:а|ов)?)?\s+(утра|дня|вечера|ночи)\b', re.I)
+
 
 def normalize_clock_minutes(text):
+    # Require a time preposition AND a day part: «на четыре дня» is a
+    # duration, while «в четыре дня» is 16:00. Do not rewrite bare quantities.
+    def spoken_clock(match):
+        if match[1].strip().casefold() == 'на' and match[3].casefold() == 'дня':
+            return match[0]
+        return match[1] + f'{SPOKEN_HOURS[match[2].casefold()]:02d}:00 ' + match[3]
+    text = SPOKEN_DAYPART_CLOCK.sub(spoken_clock, text)
     # Zero seconds add no information to minute-precision calendar intervals.
     text = re.sub(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]?\d):0{1,2}(?![\d:])',
                   lambda m:f'{int(m[1]):02d}:{int(m[2]):02d}',text)

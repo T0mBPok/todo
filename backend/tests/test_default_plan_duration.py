@@ -23,11 +23,15 @@ def test_default_end_is_applied_before_interval_validation(end):
     assert plan.tasks[0].end-plan.tasks[0].start==timedelta(hours=1)
 
 @pytest.mark.parametrize('source',['Добавь завтра ТПО на два часа.',
-                                 'Добавь завтра ТПО с 13:15 до 14:15.',
                                  'Добавь завтра ТПО на полчаса.'])
 def test_explicit_duration_does_not_silently_use_default(source):
     with pytest.raises(ValidationError):
         parse_plan(json.dumps(model_plan('2026-11-25T13:15:00+07:00')),source,'Asia/Tomsk')
+
+def test_spoken_interval_repairs_model_end_without_using_default():
+    plan = parse_plan(json.dumps(model_plan('2026-11-25T13:15:00+07:00')),
+                      'Добавь завтра ТПО с 13:15 до 15:45.', 'Asia/Tomsk')
+    assert plan.tasks[0].end - plan.tasks[0].start == timedelta(hours=2, minutes=30)
 
 def test_original_duration_is_kept_even_if_normalized_text_omits_it():
     with pytest.raises(ValidationError):
