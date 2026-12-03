@@ -63,15 +63,16 @@ function setup(options = {}) {
     defineProps:()=>({tasks:[],day:'2026-11-20',view:'week',...options}), defineEmits:()=> (name,value)=>events.push([name,value]),
     defineExpose:()=>{},ref:value=>({value}),computed:fn=>({get value(){return fn()}}),
     onMounted:()=>{},onUnmounted:()=>{},watch:()=>{},nextTick:async()=>{},
-    setInterval:()=>0,clearInterval:()=>{},eventsOnDay,dateKey,fromKey,addDays,weekStart,monthDays,
+    window:{matchMedia:()=>({matches:false})},
+    setInterval:()=>0,clearInterval:()=>{},setTimeout:()=>0,clearTimeout:()=>{},eventsOnDay,dateKey,fromKey,addDays,weekStart,monthDays,
     createCalendarWindow,calendarScrollPosition,calendarWindowRange,shiftCalendarDate,
   }
-  const page=new Function(...Object.keys(deps),script+'\nreturn {horizontalWheel,grid,onScroll,windowState,getVisibleRange,horizontalPosition,unitWidth,showAllDay}')( ...Object.values(deps))
-  page.grid.value={scrollLeft:2208,scrollTop:480}
+  const page=new Function(...Object.keys(deps),script+'\nreturn {horizontalWheel,grid,onScroll,settleScroll,windowState,getVisibleRange,horizontalPosition,unitWidth,showAllDay}')( ...Object.values(deps))
+  page.grid.value={scrollLeft:2208,scrollTop:480,scrollTo({left}){this.scrollLeft=left}}
   return {page,events}
 }
 
-test('wheel leaves native trackpad scrolling alone and maps Shift wheel to exact pixels', async () => {
+test('wheel leaves native trackpad scrolling alone and advances one full period per Shift-wheel gesture', async () => {
   const {page,events}=setup()
   let prevented=false
   const wheel={deltaX:32,deltaY:0,shiftKey:false,ctrlKey:false,deltaMode:0,preventDefault(){prevented=true}}
@@ -80,7 +81,9 @@ test('wheel leaves native trackpad scrolling alone and maps Shift wheel to exact
   assert.equal(page.grid.value.scrollLeft,2208)
   page.horizontalWheel({...wheel,deltaX:0,deltaY:17,shiftKey:true})
   assert.equal(prevented,true)
-  assert.equal(page.grid.value.scrollLeft,2225)
+  assert.equal(page.grid.value.scrollLeft,2944)
+  page.horizontalWheel({...wheel,deltaX:0,deltaY:17,shiftKey:true})
+  assert.equal(page.grid.value.scrollLeft,2944)
   assert.deepEqual(events,[])
   await page.onScroll()
   assert.ok(events.every(([name])=>name!=='navigate' && name!=='range-change'))
@@ -94,6 +97,24 @@ test('AI context follows the actual visible days including a partially visible t
   const partial=page.getVisibleRange()
   assert.equal(partial.start,full.start)
   assert.equal((new Date(partial.end)-new Date(partial.start))/86400000,8)
+})
+
+test('ending a gesture aligns the entire selected period after infinite-track rebasing and keeps vertical position', async () => {
+  for (const view of ['day','three','week','month']) {
+    for (const offset of [.2,5.8]) {
+      const {page}=setup({view})
+      const period=page.unitWidth.value*page.windowState.value.visible
+      page.grid.value.scrollLeft=offset*period
+      await page.onScroll()
+      page.settleScroll()
+      assert.ok(Math.abs(page.grid.value.scrollLeft/period-Math.round(page.grid.value.scrollLeft/period))<.00001)
+      assert.equal(page.grid.value.scrollTop,480)
+      if(view!=='month'){
+        const range=page.getVisibleRange()
+        assert.equal((new Date(range.end)-new Date(range.start))/86400000,page.windowState.value.visible)
+      }
+    }
+  }
 })
 
 test('all-day row ignores buffered events outside the visible days', () => {

@@ -25,6 +25,8 @@ const timelineStyle = computed(() => ({
 }))
 const days = computed(() => Array.from({length:windowState.value.length},
   (_, i) => addDays(windowState.value.start, i)))
+const snapColumns = computed(() => Array.from({length:windowState.value.length/windowState.value.visible},
+  (_, index) => index*windowState.value.visible))
 const months = computed(() => Array.from({length:windowState.value.length}, (_, i) => {
   const month = shiftCalendarDate(windowState.value.start, i, 'month')
   return { key: dateKey(month), month, cells: monthDays(month) }
@@ -51,7 +53,7 @@ const showAllDay = computed(() => {
 })
 const today=computed(()=>dateKey(now.value))
 const timer=setInterval(()=>{now.value=new Date()},60000)
-onUnmounted(() => { clearInterval(timer); resizeObserver?.disconnect() })
+onUnmounted(() => { clearInterval(timer); clearTimeout(snapTimer); resizeObserver?.disconnect() })
 const time=value=>new Date(value).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
 const weekday=d=>d.toLocaleDateString('ru-RU',{weekday:'short'}).replace('.','')
 function color(task) { let hash=0; for(const c of task.title) hash+=c.charCodeAt(0); return ['blue','green','purple','orange'][hash%4] }
@@ -80,8 +82,21 @@ let resetting = false
 let resizeObserver
 let pendingReset = 0
 let lastScrollLeft = null
+let wheelGestureUntil = 0
+let snapTimer = 0
 
 function startDrag(event) { pointerStart = { x:event.clientX, y:event.clientY } }
+function endDrag() { pointerStart = null; queueSnap() }
+function queueSnap() { clearTimeout(snapTimer); snapTimer = setTimeout(settleScroll,180) }
+function settleScroll() {
+  if (!grid.value) return
+  if (resetting || pointerStart) { queueSnap(); return }
+  const period = props.view === 'month' ? viewportWidth.value : unitWidth.value * windowState.value.visible
+  const left = Math.round(grid.value.scrollLeft / period) * period
+  if (Math.abs(left-grid.value.scrollLeft) < 0.5) return
+  grid.value.scrollTo({left,top:grid.value.scrollTop,
+    behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'})
+}
 function moveDrag(event) {
   if (pointerStart && Math.hypot(event.clientX-pointerStart.x, event.clientY-pointerStart.y) > 6)
     suppressClickUntil = Date.now() + 400
@@ -91,7 +106,15 @@ function horizontalWheel(event) {
   const delta = event.deltaY || event.deltaX
   if (!delta) return
   event.preventDefault()
-  grid.value.scrollLeft += delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewportWidth.value : 1)
+  // One Shift-wheel gesture advances a whole selected period. Tiny pixel
+  // assignments would be snapped straight back to the same page by CSS.
+  const timestamp = Date.now()
+  const continuing = timestamp < wheelGestureUntil
+  wheelGestureUntil = timestamp + 180
+  if (continuing) return
+  const period = props.view === 'month' ? viewportWidth.value : unitWidth.value * windowState.value.visible
+  const left = (Math.round(grid.value.scrollLeft / period) + Math.sign(delta)) * period
+  grid.value.scrollTo({ left, behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
 function publishRange() { emit('range-change', calendarWindowRange(windowState.value)) }
 function getVisibleRange() {
@@ -113,6 +136,9 @@ async function onScroll() {
   const currentLeft = grid.value.scrollLeft
   horizontalPosition.value = currentLeft
   if (lastScrollLeft !== null && Math.abs(currentLeft-lastScrollLeft) < 0.5) return
+  // Rebasing the infinite track can interrupt native scroll snapping. Finish
+  // alignment after momentum ends as well as on browsers without scrollend.
+  queueSnap()
   lastScrollLeft = currentLeft
   const position = calendarScrollPosition(windowState.value, currentLeft, viewportWidth.value, gutterWidth.value)
   if (position.day !== props.day) {
@@ -134,6 +160,7 @@ async function onScroll() {
   resetting = false
 }
 async function resetWindow(resetTime = false) {
+  clearTimeout(snapTimer)
   const version = ++pendingReset
   resetting = true
   windowState.value = createCalendarWindow(props.day, props.view)
@@ -195,9 +222,12 @@ function slotClick(event,day) {
 <template>
   <section class="calendar-workspace" :class="'calendar-view-' + view" aria-label="Календарь задач">
     <div ref="grid" class="continuous-calendar-scroll" tabindex="0" aria-label="Прокрутка календаря" :class="{'is-month':view==='month'}"
+      :style="{scrollPaddingLeft:(view==='month'?0:gutterWidth)+'px'}"
       @scroll.passive="onScroll" @wheel="horizontalWheel" @pointerdown.passive="startDrag"
-      @pointermove.passive="moveDrag" @pointerup="pointerStart=null" @pointercancel="pointerStart=null">
+      @scrollend.passive="settleScroll" @pointermove.passive="moveDrag" @pointerup="endDrag" @pointercancel="endDrag">
     <div v-if="view!=='month'" class="calendar-timeline" :style="timelineStyle">
+      <div v-for="index in snapColumns" :key="'snap-'+index" class="calendar-snap-point calendar-snap-marker" aria-hidden="true"
+        :style="{left:(gutterWidth+index*unitWidth)+'px',width:(unitWidth*windowState.visible)+'px'}"></div>
       <div class="week-heading"><div class="timezone-label">{{ Intl.DateTimeFormat('ru',{timeZoneName:'shortOffset'}).formatToParts(now).find(p=>p.type==='timeZoneName')?.value }}</div><button v-for="d in days" :key="dateKey(d)" :class="['day-heading',{'is-today':dateKey(d)===today}]" @click="emit('update:day',dateKey(d))"><span>{{ weekday(d) }}</span><b>{{ d.getDate() }}</b></button></div>
       <div v-if="showAllDay" class="all-day-grid">
         <span class="all-day-label">Весь день</span>
@@ -215,7 +245,7 @@ function slotClick(event,day) {
       </div>
     </div>
     <div v-else class="calendar-month-track" :style="timelineStyle">
-      <div v-for="panel in months" :key="panel.key" class="month-view calendar-month-panel">
+      <div v-for="panel in months" :key="panel.key" class="month-view calendar-month-panel calendar-snap-point">
         <div class="month-panel-title">{{ panel.month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'}) }}</div>
         <div class="month-weekdays"><span v-for="w in ['Пн','Вт','Ср','Чт','Пт','Сб','Вс']" :key="w">{{ w }}</span></div>
         <div class="month-grid"><div v-for="d in panel.cells" :key="dateKey(d)" :class="['month-cell',{'outside':d.getMonth()!==panel.month.getMonth()}]" @dblclick="add(dateKey(d))">
@@ -235,7 +265,11 @@ function slotClick(event,day) {
 .month-event strong{font-size:12px;line-height:1.25}
 
 .calendar-todo-position{min-height:32px;padding:5px 7px;text-align:left;}
-.continuous-calendar-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior-x:contain; touch-action:auto; overflow-anchor:none; }
+.continuous-calendar-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior-x:contain; touch-action:auto; overflow-anchor:none; scroll-snap-type:x mandatory; }
+.calendar-snap-point { scroll-snap-align:start; scroll-snap-stop:always; }
+.calendar-snap-marker { position:absolute; top:0; bottom:0; pointer-events:none; }
+.continuous-calendar-scroll,.calendar-month-panel .month-cell { scrollbar-width:none; }
+.continuous-calendar-scroll::-webkit-scrollbar,.calendar-month-panel .month-cell::-webkit-scrollbar { display:none; width:0; height:0; }
 .calendar-timeline { position:relative; }
 .day-column { isolation:isolate; }
 .day-column :deep(.calendar-event) { z-index:var(--event-stack,2); }
@@ -257,8 +291,6 @@ function slotClick(event,day) {
 .calendar-month-panel .month-grid { overflow:visible; min-height:0; grid-template-rows:repeat(6,minmax(0,1fr)); }
 .calendar-month-panel .month-cell { overflow:auto; }
 @media(max-width:760px) {
-  .continuous-calendar-scroll,.calendar-month-panel .month-cell { scrollbar-width:none!important; }
-  .continuous-calendar-scroll::-webkit-scrollbar,.calendar-month-panel .month-cell::-webkit-scrollbar { display:none; width:0; height:0; }
   .calendar-timeline .timezone-label,.calendar-timeline .hour-labels,.all-day-label { background:#f0eae4; }
   .calendar-timeline .hour-labels>span { left:0; right:0; text-align:center; }
   .all-day-label { text-align:center; padding:2px; line-height:1.15; }
